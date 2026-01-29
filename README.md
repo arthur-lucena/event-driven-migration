@@ -94,7 +94,7 @@ JSON
 
 ### 2\. Sink Connector (Confluent JDBC)
 
-**Objetivo:** Lê o tópico `nova-pessoa-migrada-v3` e insere na tabela `pessoa_migrada`._Nota: Este conector espera que o Spring Boot envie o envelope de Schema (schema + payload)._
+**Objetivo:** Lê o tópico `nova-pessoa-migrada` e insere na tabela `pessoa_migrada`._Nota: Este conector espera que o Spring Boot envie o envelope de Schema (schema + payload)._
 
 -   **Endpoint:** `POST http://localhost:8083/connectors`
 
@@ -105,14 +105,14 @@ JSON
 
 ```
 {
-  "name": "jdbc-sink-confluent-v3",
+  "name": "jdbc-sink-confluent",
   "config": {
     "connector.class": "io.confluent.connect.jdbc.JdbcSinkConnector",
     "tasks.max": "1",
     "connection.url": "jdbc:postgresql://postgres:5432/appdb",
     "connection.user": "postgres",
     "connection.password": "postgres",
-    "topics": "nova-pessoa-migrada-v3",
+    "topics": "nova-pessoa-migrada",
     "insert.mode": "upsert",
     "pk.mode": "record_key",
     "pk.fields": "documento",
