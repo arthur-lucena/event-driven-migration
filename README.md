@@ -107,19 +107,29 @@ JSON
 {
   "name": "jdbc-sink-confluent",
   "config": {
-    "connector.class": "io.confluent.connect.jdbc.JdbcSinkConnector",
-    "tasks.max": "1",
-    "connection.url": "jdbc:postgresql://postgres:5432/appdb",
-    "connection.user": "postgres",
-    "connection.password": "postgres",
-    "topics": "nova-pessoa-migrada",
-    "insert.mode": "upsert",
-    "pk.mode": "record_key",
-    "pk.fields": "documento",
     "auto.create": "true",
     "auto.evolve": "true",
+    "connection.password": "postgres",
+    "connection.url": "jdbc:postgresql://postgres:5432/appdb",
+    "connection.user": "postgres",
+    "connector.class": "io.confluent.connect.jdbc.JdbcSinkConnector",
+    "errors.deadletterqueue.context.headers.enable": "true",
+    "errors.deadletterqueue.rejection.reason.header.name": "error-reason",
+    "errors.deadletterqueue.topic.name": "nova-pessoa-erro-banco",
+    "errors.log.enable": "true",
+    "errors.tolerance": "all",
+    "insert.mode": "upsert",
+    "key.converter": "org.apache.kafka.connect.json.JsonConverter",
+    "key.converter.schemas.enable": "true",
+    "name": "jdbc-sink-confluent",
+    "pk.fields": "documento",
+    "pk.mode": "record_key",
     "table.name.format": "public.pessoa_migrada",
-    "key.converter": "org.apache.kafka.connect.storage.StringConverter",
+    "tasks.max": "1",
+    "topics": "nova-pessoa-migrada",
+    "transforms": "extractKey",
+    "transforms.extractKey.field": "documento",
+    "transforms.extractKey.type": "org.apache.kafka.connect.transforms.ExtractField$Key",
     "value.converter": "org.apache.kafka.connect.json.JsonConverter",
     "value.converter.schemas.enable": "true"
   }
@@ -137,7 +147,7 @@ JSON
     Bash
 
     ```
-    curl -X POST http://localhost:8080/pessoas \
+    curl -X POST http://localhost:9266/pessoas \
     -H "Content-Type: application/json" \
     -d '{"documento": "998877", "nome": "Empresa Teste LTDA"}'
     ```
