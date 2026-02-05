@@ -23,63 +23,132 @@ import java.util.Map;
 @EnableKafkaStreams
 public class KafkaStreamsConfig {
 
+//    @Bean
+//    public KStream<String, JsonNode> kStream2(StreamsBuilder builder) {
+//        ObjectMapper mapper = new ObjectMapper();
+//
+//        // TODO deprecated JsonSerde
+//        JsonSerde<JsonNode> jsonSerde = new JsonSerde<>(JsonNode.class, mapper);
+//
+//        Map<String, Object> serdeProps = Map.of(
+//                JsonDeserializer.USE_TYPE_INFO_HEADERS, false,
+//                JsonDeserializer.TRUSTED_PACKAGES, "*",
+//                JsonDeserializer.VALUE_DEFAULT_TYPE, JsonNode.class
+//        );
+//        jsonSerde.configure(serdeProps, false);
+//
+//        KStream<String, JsonNode> stream = builder.stream("nova-pessoa", Consumed.with(Serdes.String(), jsonSerde));
+//
+//        KStream<String, JsonNode> transformedStream = stream
+//            .filter((key, value) -> value != null && value.has("payload"))
+//            .mapValues(value -> {
+//                JsonNode payloadOrigem = value.get("payload");
+//
+//                ObjectNode novoPayload = mapper.createObjectNode();
+//
+//                if (payloadOrigem.hasNonNull("documento")) {
+//                    novoPayload.put("documento", payloadOrigem.get("documento").asText());
+//                }
+//
+//                if (payloadOrigem.hasNonNull("nome")) {
+//                    novoPayload.put("nome_fantasia", payloadOrigem.get("nome").asText());
+//                }
+//
+//                ObjectNode schema = mapper.createObjectNode();
+//                schema.put("type", "struct");
+//                schema.put("optional", false);
+//                schema.put("name", "pessoa_migrada_schema"); // Nome arbitrário
+//
+//                var fields = schema.putArray("fields");
+//
+//                ObjectNode fieldDoc = fields.addObject();
+//                fieldDoc.put("type", "string");
+//                fieldDoc.put("optional", false);
+//                fieldDoc.put("field", "documento");
+//
+//                ObjectNode fieldNome = fields.addObject();
+//                fieldNome.put("type", "string");
+//                fieldNome.put("optional", true);
+//                fieldNome.put("field", "nome_fantasia");
+//
+//                ObjectNode envelope = mapper.createObjectNode();
+//                envelope.set("schema", schema);
+//                envelope.set("payload", novoPayload);
+//
+//                return (JsonNode) envelope;
+//            })
+//            .selectKey((key, value) -> value.get("payload").get("documento").asText());
+//
+//        transformedStream.to("nova-pessoa-migrada", Produced.with(Serdes.String(), jsonSerde));
+//
+//        return stream;
+//    }
+
     @Bean
     public KStream<String, JsonNode> kStream(StreamsBuilder builder) {
         ObjectMapper mapper = new ObjectMapper();
 
-        // TODO deprecated JsonSerde
         JsonSerde<JsonNode> jsonSerde = new JsonSerde<>(JsonNode.class, mapper);
 
         Map<String, Object> serdeProps = Map.of(
-                JsonDeserializer.USE_TYPE_INFO_HEADERS, false,
-                JsonDeserializer.TRUSTED_PACKAGES, "*",
-                JsonDeserializer.VALUE_DEFAULT_TYPE, JsonNode.class
+            JsonDeserializer.USE_TYPE_INFO_HEADERS, false,
+            JsonDeserializer.TRUSTED_PACKAGES, "*",
+            JsonDeserializer.VALUE_DEFAULT_TYPE, JsonNode.class
         );
         jsonSerde.configure(serdeProps, false);
 
-        KStream<String, JsonNode> stream = builder.stream("nova-pessoa", Consumed.with(Serdes.String(), jsonSerde));
+        KStream<String, JsonNode> stream = builder.stream("dbserver1.public.pessoa_fisica", Consumed.with(Serdes.String(), jsonSerde));
 
         KStream<String, JsonNode> transformedStream = stream
-                .filter((key, value) -> value != null && value.has("payload"))
-                .mapValues(value -> {
-                    JsonNode payloadOrigem = value.get("payload");
+            .filter((key, value) -> value != null && value.has("payload"))
+            .mapValues(value -> {
+                JsonNode payloadOrigem = value.get("payload");
 
-                    ObjectNode novoPayload = mapper.createObjectNode();
+                // O Debezium com "unwrap" pode mandar null em deleções. Proteção:
+                if (payloadOrigem == null || payloadOrigem.isNull()) return null;
 
-                    if (payloadOrigem.hasNonNull("documento")) {
-                        novoPayload.put("documento", payloadOrigem.get("documento").asText());
-                    }
+                // 1. Criar Payload para a Tabela Staging
+                ObjectNode novoPayload = mapper.createObjectNode();
 
-                    if (payloadOrigem.hasNonNull("nome")) {
-                        novoPayload.put("nome_fantasia", payloadOrigem.get("nome").asText());
-                    }
+                // UUID (Será a PK da staging)
+                if (payloadOrigem.hasNonNull("uuid_origem")) {
+                    novoPayload.put("uuid_origem", payloadOrigem.get("uuid_origem").asText());
+                }
+                novoPayload.put("documento", payloadOrigem.path("documento").asText(null));
+                novoPayload.put("nome", payloadOrigem.path("nome").asText(null));
 
-                    ObjectNode schema = mapper.createObjectNode();
-                    schema.put("type", "struct");
-                    schema.put("optional", false);
-                    schema.put("name", "pessoa_migrada_schema"); // Nome arbitrário
+                // Tratamento de Data: Debezium envia dias desde 1970.
+                // O JDBC Sink precisa de yyyy-MM-dd ou Timestamp.
+                // Simplificação: Vamos passar como String se o banco aceitar, ou long.
+                if (payloadOrigem.hasNonNull("data_nascimento")) {
+                    // Assumindo que o Debezium envie "yyyy-MM-dd" (se configurado como String)
+                    // Se vier Inteiro, precisaria converter. Vamos assumir String aqui.
+                    novoPayload.put("data_nascimento", payloadOrigem.get("data_nascimento").asText());
+                }
 
-                    var fields = schema.putArray("fields");
+                // 2. Criar Schema (Envelope) - Obrigatório para JDBC Sink sem Registry
+                ObjectNode schema = mapper.createObjectNode();
+                schema.put("type", "struct");
+                schema.put("name", "usuario_staging_schema");
 
-                    ObjectNode fieldDoc = fields.addObject();
-                    fieldDoc.put("type", "string");
-                    fieldDoc.put("optional", false);
-                    fieldDoc.put("field", "documento");
+                var fields = schema.putArray("fields");
+                fields.addObject().put("type", "string").put("field", "uuid_origem").put("optional", false);
+                fields.addObject().put("type", "string").put("field", "documento").put("optional", true);
+                fields.addObject().put("type", "string").put("field", "nome").put("optional", true);
+                // Use "int64" ou "string" dependendo de como o postgres espera a data via JDBC
+                fields.addObject().put("type", "string").put("field", "data_nascimento").put("optional", true);
 
-                    ObjectNode fieldNome = fields.addObject();
-                    fieldNome.put("type", "string");
-                    fieldNome.put("optional", true);
-                    fieldNome.put("field", "nome_fantasia");
+                ObjectNode envelope = mapper.createObjectNode();
+                envelope.set("schema", schema);
+                envelope.set("payload", novoPayload);
 
-                    ObjectNode envelope = mapper.createObjectNode();
-                    envelope.set("schema", schema);
-                    envelope.set("payload", novoPayload);
+                return (JsonNode) envelope;
+            })
+            .filter((k, v) -> v != null) // Remove nulos
+            // Seleciona o UUID como chave da mensagem
+            .selectKey((key, value) -> value.get("payload").get("uuid_origem").asText());
 
-                    return (JsonNode) envelope;
-                })
-                .selectKey((key, value) -> value.get("payload").get("documento").asText());
-
-        transformedStream.to("nova-pessoa-migrada", Produced.with(Serdes.String(), jsonSerde));
+        transformedStream.to("topico-usuario-staging", Produced.with(Serdes.String(), jsonSerde));
 
         return stream;
     }
